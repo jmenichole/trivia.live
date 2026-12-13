@@ -7,6 +7,7 @@ import { Lobby } from "@/components/Lobby";
 import { QuestionView } from "@/components/QuestionView";
 import { SpectatorView } from "@/components/SpectatorView";
 import { ResultsView } from "@/components/ResultsView";
+import { RevealView, type LatestAnswer } from "@/components/RevealView";
 import {
   guestHeaders,
   loadShowSession,
@@ -17,6 +18,7 @@ import {
 interface MyStatus {
   spectator: boolean;
   eliminatedAtQuestion: number | null;
+  latestAnswer: LatestAnswer | null;
 }
 
 export default function ShowPage({
@@ -28,6 +30,9 @@ export default function ShowPage({
 
   const [session, setSession] = useState<ShowSession | null>(null);
   const [me, setMe] = useState<MyStatus | null>(null);
+  // The phase/question the last status fetch answered for, so the reveal
+  // doesn't judge this question using the previous one's status.
+  const [meFor, setMeFor] = useState<string | null>(null);
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const { state, hostMode, error: channelError } = useShowChannel(showId);
@@ -63,6 +68,7 @@ export default function ShowPage({
   // own standing whenever the phase or question changes.
   const phase = state?.phase;
   const questionIndex = state?.questionIndex;
+  const statusKey = `${phase}:${questionIndex}`;
   useEffect(() => {
     if (!session) return;
     let cancelled = false;
@@ -71,7 +77,10 @@ export default function ShowPage({
     })
       .then((res) => (res.ok ? (res.json() as Promise<MyStatus>) : null))
       .then((data) => {
-        if (!cancelled && data) setMe(data);
+        if (!cancelled && data) {
+          setMe(data);
+          setMeFor(statusKey);
+        }
       })
       .catch(() => {
         // Keep the last known status; the next phase change retries.
@@ -79,7 +88,7 @@ export default function ShowPage({
     return () => {
       cancelled = true;
     };
-  }, [showId, session, phase, questionIndex]);
+  }, [showId, session, statusKey]);
 
   const isSpectator = me?.spectator ?? session?.spectator ?? false;
   const eliminatedAtQuestion = me?.eliminatedAtQuestion ?? null;
@@ -144,16 +153,15 @@ export default function ShowPage({
         />
       );
   } else if (state.phase === "reveal") {
+    const eliminatedHere = eliminatedAtQuestion === state.questionIndex + 1;
     content = (
-      <div className="live-section">
-        <p className="show-label live-phase-badge">Reveal</p>
-        <h2 className="question-body">{state.question?.body}</h2>
-        <p className="subtitle">Results incoming…</p>
-        <div className="show-card live-stat-card">
-          <div className="show-label">Survivors</div>
-          <div className="show-time live-stat-value">{state.survivorCount}</div>
-        </div>
-      </div>
+      <RevealView
+        state={state}
+        latestAnswer={me?.latestAnswer ?? null}
+        eliminatedAtQuestion={eliminatedAtQuestion}
+        watching={isSpectator || (isEliminated && !eliminatedHere)}
+        statusLoading={meFor !== statusKey}
+      />
     );
   } else if (state.phase === "results" || state.phase === "completed") {
     content = (

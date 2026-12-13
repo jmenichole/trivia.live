@@ -517,3 +517,93 @@ main {
   color: #ef4444;
   font-size: 0.875rem;
 }
+
+/* Reveal view */
+.reveal-choices {
+  list-style: none;
+  margin: 1.5rem 0 0;
+  padding: 0;
+}
+
+.reveal-choice {
+  align-items: center;
+  cursor: default;
+  display: flex;
+  gap: 0.75rem;
+  justify-content: space-between;
+  overflow: hidden;
+  position: relative;
+}
+
+.reveal-bar {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  inset: 0 auto 0 0;
+  position: absolute;
+  transition: width 0.6s ease-out;
+}
+
+.reveal-text,
+.reveal-count {
+  position: relative;
+}
+
+.reveal-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.reveal-count {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.reveal-tag {
+  border: 1px solid currentColor;
+  border-radius: 9999px;
+  font-size: 0.6875rem;
+  letter-spacing: 0.03em;
+  padding: 0 0.5rem;
+  text-transform: uppercase;
+}
+
+.reveal-correct {
+  border-color: #22c55e;
+  border-width: 2px;
+}
+
+.reveal-correct .reveal-bar {
+  background: color-mix(in srgb, #22c55e 22%, transparent);
+}
+
+.reveal-correct .reveal-tag {
+  color: #4ade80;
+}
+
+.reveal-wrong {
+  border-color: #ef4444;
+  border-width: 2px;
+}
+
+.reveal-wrong .reveal-bar {
+  background: color-mix(in srgb, #ef4444 18%, transparent);
+}
+
+.reveal-wrong .reveal-tag {
+  color: #f87171;
+}
+
+.reveal-verdict {
+  font-weight: 600;
+  margin-top: 1rem;
+  text-align: center;
+}
+
+.reveal-verdict-correct { color: #4ade80; }
+.reveal-verdict-saved { color: #fbbf24; }
+.reveal-verdict-out { color: #f87171; }
+.reveal-verdict-watching,
+.reveal-verdict-none { color: var(--text-muted); }
