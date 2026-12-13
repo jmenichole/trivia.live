@@ -3,11 +3,11 @@ import { createClient } from "@/lib/supabase/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { isHostUser, roomNameForShow } from "@/lib/hosts";
 import { mintLiveKitToken } from "@/lib/livekit/mintToken";
+import { findParticipant, getCaller } from "@/lib/participants";
 
 export async function GET(req: NextRequest) {
   const showId = req.nextUrl.searchParams.get("showId");
   const role = req.nextUrl.searchParams.get("role");
-  const participantId = req.nextUrl.searchParams.get("participantId");
 
   if (!showId || (role !== "host" && role !== "player")) {
     return NextResponse.json({ error: "Invalid params" }, { status: 400 });
@@ -52,16 +52,8 @@ export async function GET(req: NextRequest) {
     }
   }
 
-  // player
-  if (!participantId) {
-    return NextResponse.json({ error: "participantId required" }, { status: 400 });
-  }
-  const { data: participant } = await admin
-    .from("show_participants")
-    .select("id")
-    .eq("id", participantId)
-    .eq("show_id", showId)
-    .maybeSingle();
+  // player: identified by session or guest token, like the answer route
+  const participant = await findParticipant(admin, showId, await getCaller(req));
 
   if (!participant) {
     return NextResponse.json({ error: "Invalid participant" }, { status: 403 });
@@ -70,7 +62,7 @@ export async function GET(req: NextRequest) {
   try {
     const { token, url } = await mintLiveKitToken({
       room,
-      identity: `player:${participantId}`,
+      identity: `player:${participant.id}`,
       role: "player",
     });
     return NextResponse.json({ token, url });

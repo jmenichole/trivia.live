@@ -2,15 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Room, RoomEvent } from "livekit-client";
+import { guestHeaders } from "@/lib/guestSession";
 
 const AUDIO_KEY = (showId: string) => `host-audio-enabled:${showId}`;
 
 export function HostAudioStrip({
   showId,
-  participantId,
+  guestToken,
 }: {
   showId: string;
-  participantId: string;
+  guestToken: string | null;
 }) {
   const roomRef = useRef<Room | null>(null);
   const [enabled, setEnabled] = useState(false);
@@ -20,7 +21,8 @@ export function HostAudioStrip({
   async function enableAudio() {
     setError(null);
     const res = await fetch(
-      `/api/livekit/token?showId=${showId}&role=player&participantId=${participantId}`,
+      `/api/livekit/token?showId=${showId}&role=player`,
+      { headers: guestHeaders(guestToken) },
     );
     if (!res.ok) {
       setError("Host audio unavailable");
@@ -48,7 +50,7 @@ export function HostAudioStrip({
     return () => {
       roomRef.current?.disconnect();
     };
-  }, [showId, participantId]);
+  }, [showId, guestToken]);
 
   if (enabled && connected) {
     return <div className="host-audio-strip">🔊 Host audio on</div>;

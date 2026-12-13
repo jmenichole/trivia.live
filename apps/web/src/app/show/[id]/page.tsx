@@ -1,38 +1,22 @@
 "use client";
 
 import { use, useEffect, useState } from "react";
-import { participantKey } from "@trivia-live/game-engine";
 import { useShowChannel } from "@/hooks/useShowChannel";
 import { HostAudioStrip } from "@/components/HostAudioStrip";
 import { Lobby } from "@/components/Lobby";
 import { QuestionView } from "@/components/QuestionView";
 import { SpectatorView } from "@/components/SpectatorView";
 import { ResultsView } from "@/components/ResultsView";
+import {
+  guestHeaders,
+  loadShowSession,
+  saveShowSession,
+  type ShowSession,
+} from "@/lib/guestSession";
 
-interface JoinResult {
-  participantId: string;
-  guestToken: string;
-}
-
-function storageKey(showId: string) {
-  return `show-participant:${showId}`;
-}
-
-function loadSession(showId: string): JoinResult | null {
-  try {
-    const raw = sessionStorage.getItem(storageKey(showId));
-    return raw ? (JSON.parse(raw) as JoinResult) : null;
-  } catch {
-    return null;
-  }
-}
-
-function saveSession(showId: string, data: JoinResult) {
-  try {
-    sessionStorage.setItem(storageKey(showId), JSON.stringify(data));
-  } catch {
-    // sessionStorage unavailable (private browsing edge case).
-  }
+interface MyStatus {
+  spectator: boolean;
+  eliminatedAtQuestion: number | null;
 }
 
 export default function ShowPage({
@@ -42,28 +26,21 @@ export default function ShowPage({
 }) {
   const { id: showId } = use(params);
 
-  const [session, setSession] = useState<JoinResult | null>(null);
+  const [session, setSession] = useState<ShowSession | null>(null);
+  const [me, setMe] = useState<MyStatus | null>(null);
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const { state, hostMode, error: channelError } = useShowChannel(showId);
 
-  const hostAudioStrip =
-    hostMode === "live_audio" && session?.participantId ? (
-      <HostAudioStrip
-        showId={showId}
-        participantId={session.participantId}
-      />
-    ) : null;
-
-  // Join (or restore) on mount.
+  // Join on mount. Join is idempotent on the server, so this also restores
+  // a guest (from the stored token) or a signed-in player (from the cookie).
   useEffect(() => {
-    const existing = loadSession(showId);
-    if (existing) {
-      setSession(existing);
-      return;
-    }
-
-    fetch(`/api/shows/${showId}/join`, { method: "POST" })
+    const stored = loadShowSession(showId);
+    fetch(`/api/shows/${showId}/join`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ guestToken: stored?.guestToken ?? null }),
+    })
       .then(async (res) => {
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
@@ -71,10 +48,10 @@ export default function ShowPage({
             (body as { error?: string }).error ?? "Failed to join show",
           );
         }
-        return res.json() as Promise<JoinResult>;
+        return res.json() as Promise<ShowSession>;
       })
       .then((data) => {
-        saveSession(showId, data);
+        saveShowSession(showId, data);
         setSession(data);
       })
       .catch((err: unknown) => {
@@ -82,18 +59,36 @@ export default function ShowPage({
       });
   }, [showId]);
 
-  // Determine if this participant has been eliminated.
-  const myKey =
-    session?.guestToken != null
-      ? participantKey({ playerId: null, guestToken: session.guestToken })
-      : null;
+  // The public show state carries no player list, so ask the server for our
+  // own standing whenever the phase or question changes.
+  const phase = state?.phase;
+  const questionIndex = state?.questionIndex;
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    fetch(`/api/shows/${showId}/me`, {
+      headers: guestHeaders(session.guestToken),
+    })
+      .then((res) => (res.ok ? (res.json() as Promise<MyStatus>) : null))
+      .then((data) => {
+        if (!cancelled && data) setMe(data);
+      })
+      .catch(() => {
+        // Keep the last known status; the next phase change retries.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showId, session, phase, questionIndex]);
 
-  const participantState =
-    myKey && state ? state.participants[myKey] : undefined;
+  const isSpectator = me?.spectator ?? session?.spectator ?? false;
+  const eliminatedAtQuestion = me?.eliminatedAtQuestion ?? null;
+  const isEliminated = eliminatedAtQuestion !== null;
 
-  const isEliminated =
-    participantState?.eliminatedAtQuestion !== null &&
-    participantState?.eliminatedAtQuestion !== undefined;
+  const hostAudioStrip =
+    hostMode === "live_audio" && session ? (
+      <HostAudioStrip showId={showId} guestToken={session.guestToken} />
+    ) : null;
 
   // ── Render ────────────────────────────────────────────────────────────────
 
@@ -126,95 +121,56 @@ export default function ShowPage({
     );
   }
 
-  const { phase } = state;
+  let content: React.ReactNode;
 
-  if (phase === "cancelled") {
-    return (
+  if (state.phase === "cancelled") {
+    content = (
       <>
-        <main>
-          <h1 className="title">Show Cancelled</h1>
-          <p className="subtitle">This show was cancelled. Check back soon.</p>
-        </main>
-        {hostAudioStrip}
+        <h1 className="title">Show Cancelled</h1>
+        <p className="subtitle">This show was cancelled. Check back soon.</p>
       </>
     );
-  }
-
-  if (phase === "scheduled" || phase === "lobby") {
-    return (
-      <>
-        <main>
-          <Lobby state={state} />
-        </main>
-        {hostAudioStrip}
-      </>
+  } else if (state.phase === "scheduled" || state.phase === "lobby") {
+    content = <Lobby state={state} />;
+  } else if (state.phase === "question") {
+    content =
+      isEliminated || isSpectator ? (
+        <SpectatorView state={state} lateJoin={isSpectator} />
+      ) : (
+        <QuestionView
+          state={state}
+          showId={showId}
+          guestToken={session.guestToken}
+        />
+      );
+  } else if (state.phase === "reveal") {
+    content = (
+      <div className="live-section">
+        <p className="show-label live-phase-badge">Reveal</p>
+        <h2 className="question-body">{state.question?.body}</h2>
+        <p className="subtitle">Results incoming…</p>
+        <div className="show-card live-stat-card">
+          <div className="show-label">Survivors</div>
+          <div className="show-time live-stat-value">{state.survivorCount}</div>
+        </div>
+      </div>
     );
-  }
-
-  if (phase === "question") {
-    return (
-      <>
-        <main>
-          {isEliminated ? (
-            <SpectatorView state={state} />
-          ) : (
-            <QuestionView
-              state={state}
-              showId={showId}
-              participantId={session.participantId}
-            />
-          )}
-        </main>
-        {hostAudioStrip}
-      </>
+  } else if (state.phase === "results" || state.phase === "completed") {
+    content = (
+      <ResultsView
+        state={state}
+        isEliminated={isEliminated}
+        isSpectator={isSpectator}
+        eliminatedAtQuestion={eliminatedAtQuestion}
+      />
     );
-  }
-
-  if (phase === "reveal") {
-    return (
-      <>
-        <main>
-          <div className="live-section">
-            <p className="show-label live-phase-badge">Reveal</p>
-            <h2 className="question-body">
-              {state.questions[state.questionIndex]?.body}
-            </h2>
-            <p className="subtitle">Results incoming…</p>
-            <div className="show-card live-stat-card">
-              <div className="show-label">Survivors</div>
-              <div className="show-time live-stat-value">
-                {state.survivorCount}
-              </div>
-            </div>
-          </div>
-        </main>
-        {hostAudioStrip}
-      </>
-    );
-  }
-
-  if (phase === "results" || phase === "completed") {
-    return (
-      <>
-        <main>
-          <ResultsView
-            state={state}
-            isEliminated={isEliminated}
-            eliminatedAtQuestion={
-              participantState?.eliminatedAtQuestion ?? null
-            }
-          />
-        </main>
-        {hostAudioStrip}
-      </>
-    );
+  } else {
+    content = <p className="subtitle">Loading show…</p>;
   }
 
   return (
     <>
-      <main>
-        <p className="subtitle">Loading show…</p>
-      </main>
+      <main>{content}</main>
       {hostAudioStrip}
     </>
   );

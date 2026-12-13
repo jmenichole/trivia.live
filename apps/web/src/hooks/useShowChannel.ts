@@ -3,10 +3,19 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { HostMode } from "@/lib/hosts";
-import type { ShowRuntimeState } from "@trivia-live/game-engine";
+import type { PublicShowState } from "@trivia-live/game-engine";
+
+// current_state is '{}' until the runner first publishes it.
+function isPublicState(value: unknown): value is PublicShowState {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as PublicShowState).phase === "string"
+  );
+}
 
 interface UseShowChannelResult {
-  state: ShowRuntimeState | null;
+  state: PublicShowState | null;
   hostMode: HostMode;
   error: string | null;
 }
@@ -19,7 +28,7 @@ interface UseShowChannelResult {
  *     the `shows` table for realtime so postgres_changes events are emitted.
  */
 export function useShowChannel(showId: string): UseShowChannelResult {
-  const [state, setState] = useState<ShowRuntimeState | null>(null);
+  const [state, setState] = useState<PublicShowState | null>(null);
   const [hostMode, setHostMode] = useState<HostMode>("off");
   const [error, setError] = useState<string | null>(null);
 
@@ -39,8 +48,8 @@ export function useShowChannel(showId: string): UseShowChannelResult {
           setError(fetchError.message);
           return;
         }
-        if (data?.current_state) {
-          setState(data.current_state as ShowRuntimeState);
+        if (isPublicState(data?.current_state)) {
+          setState(data.current_state);
         }
         setHostMode((data?.host_mode as HostMode) ?? "off");
       });
@@ -58,10 +67,10 @@ export function useShowChannel(showId: string): UseShowChannelResult {
         },
         (payload) => {
           const updated = payload.new as {
-            current_state?: ShowRuntimeState;
+            current_state?: unknown;
             host_mode?: HostMode;
           };
-          if (updated?.current_state) {
+          if (isPublicState(updated?.current_state)) {
             setState(updated.current_state);
           }
           setHostMode(updated.host_mode ?? "off");

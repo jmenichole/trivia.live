@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createClient as createAdmin } from "@supabase/supabase-js";
 import { roomNameForShow } from "@/lib/hosts";
+import { validateQuestionSet, type Question } from "@trivia-live/game-engine";
 
 export async function POST(req: NextRequest) {
   const supabase = await createClient();
@@ -33,6 +34,33 @@ export async function POST(req: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
   );
+
+  // Refuse to schedule a show whose question set can't run. The runner
+  // checks again when the lobby opens, in case the set is edited later.
+  const { data: questionRows, error: questionsError } = await admin
+    .from("questions")
+    .select("order_index, body, choices, correct_choice_id, difficulty, category")
+    .eq("question_set_id", question_set_id);
+
+  if (questionsError) {
+    return NextResponse.json({ error: "Could not load questions" }, { status: 500 });
+  }
+
+  const questions: Question[] = (questionRows ?? []).map((q) => ({
+    orderIndex: q.order_index,
+    body: q.body,
+    choices: q.choices,
+    correctChoiceId: q.correct_choice_id,
+    difficulty: q.difficulty,
+    category: q.category,
+  }));
+  const problem = validateQuestionSet(questions);
+  if (problem) {
+    return NextResponse.json(
+      { error: `Question set ${problem}` },
+      { status: 400 },
+    );
+  }
 
   const { data, error } = await admin
     .from("shows")

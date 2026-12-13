@@ -1,23 +1,26 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { ShowRuntimeState } from "@trivia-live/game-engine";
-
-const QUESTION_DURATION_MS = 10_000;
+import {
+  QUESTION_DURATION_MS,
+  type PublicShowState,
+} from "@trivia-live/game-engine";
+import { guestHeaders } from "@/lib/guestSession";
 
 interface QuestionViewProps {
-  state: ShowRuntimeState;
+  state: PublicShowState;
   showId: string;
-  participantId: string;
+  guestToken: string | null;
 }
 
 export function QuestionView({
   state,
   showId,
-  participantId,
+  guestToken,
 }: QuestionViewProps) {
-  const question = state.questions[state.questionIndex];
+  const question = state.question;
   const [answered, setAnswered] = useState(false);
+  const [rejected, setRejected] = useState<string | null>(null);
   const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
   const [timeLeft, setTimeLeft] = useState(QUESTION_DURATION_MS);
   const phaseStartRef = useRef(new Date(state.phaseStartedAt).getTime());
@@ -29,6 +32,7 @@ export function QuestionView({
     setTimeLeft(Math.max(0, QUESTION_DURATION_MS - elapsed));
     setAnswered(false);
     setSelectedChoice(null);
+    setRejected(null);
   }, [state.questionIndex, state.phaseStartedAt]);
 
   // Tick the timer.
@@ -46,17 +50,23 @@ export function QuestionView({
     setSelectedChoice(choiceId);
 
     try {
-      await fetch(`/api/shows/${showId}/answer`, {
+      const res = await fetch(`/api/shows/${showId}/answer`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...guestHeaders(guestToken),
+        },
         body: JSON.stringify({
-          participantId,
           questionIndex: state.questionIndex,
           choiceId,
         }),
       });
+      if (!res.ok && res.status !== 409) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setRejected(body.error ?? "Answer not accepted");
+      }
     } catch {
-      // Answer already recorded locally; network error is non-fatal here.
+      setRejected("Answer not sent. Check your connection.");
     }
   }
 
@@ -70,7 +80,7 @@ export function QuestionView({
     <div className="live-section">
       <div className="question-meta">
         <span className="show-label">
-          Question {state.questionIndex + 1} / {state.questions.length}
+          Question {state.questionIndex + 1} / {state.totalQuestions}
         </span>
         <span className="show-label">{question.category}</span>
       </div>
@@ -107,7 +117,10 @@ export function QuestionView({
         })}
       </div>
 
-      {answered && (
+      {answered && rejected && (
+        <p className="answered-msg timed-out">{rejected}</p>
+      )}
+      {answered && !rejected && (
         <p className="answered-msg">
           ✓ Answer submitted — hang tight for the reveal!
         </p>
