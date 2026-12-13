@@ -54,3 +54,29 @@ export interface ScoreBreakdown {
   spectatorBonus: number;
   total: number;
 }
+
+/** A question as players see it: no correct answer. */
+export interface PublicQuestion {
+  orderIndex: number;
+  body: string;
+  choices: Choice[];
+  difficulty: 1 | 2 | 3;
+  category: string;
+}
+
+/**
+ * The only show state clients ever receive (shows.current_state).
+ * Holds the current question alone, reveals the correct choice only
+ * in the reveal phase, and carries no participant identities.
+ */
+export interface PublicShowState {
+  showId: string;
+  phase: ShowPhase;
+  questionIndex: number;
+  phaseStartedAt: string;
+  totalQuestions: number;
+  question: PublicQuestion | null;
+  correctChoiceId: string | null;
+  survivorCount: number;
+  participantCount: number;
+}
