@@ -34,6 +34,8 @@ export function toPublicState(state: ShowRuntimeState): PublicShowState {
         }
       : null,
     correctChoiceId: q && state.phase === "reveal" ? q.correctChoiceId : null,
+    choiceCounts:
+      q && state.phase === "reveal" ? { ...(state.answerCounts ?? {}) } : null,
     survivorCount: state.survivorCount,
     participantCount: Object.keys(state.participants).length,
   };

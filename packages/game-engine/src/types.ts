@@ -37,6 +37,8 @@ export interface ShowRuntimeState {
   questions: Question[];
   participants: Record<string, ParticipantState>; // key = participantKey
   survivorCount: number;
+  /** Answers per choice id for the question that just closed. */
+  answerCounts?: Record<string, number>;
 }
 
 export interface AnswerSubmission {
@@ -77,6 +79,8 @@ export interface PublicShowState {
   totalQuestions: number;
   question: PublicQuestion | null;
   correctChoiceId: string | null;
+  /** Answers per choice id; only in the reveal phase. */
+  choiceCounts: Record<string, number> | null;
   survivorCount: number;
   participantCount: number;
 }

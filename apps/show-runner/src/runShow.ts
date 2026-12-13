@@ -265,11 +265,15 @@ async function applyQuestionEnd(
 
   let updatedState = state;
   const answeredKeys = new Set<string>();
+  const answerCounts: Record<string, number> = {};
 
   for (const row of answerRows ?? []) {
     const key = keyById[(row as { participant_id: string }).participant_id];
-    if (!key) continue;
+    if (!key || !state.participants[key]) continue;
     answeredKeys.add(key);
+
+    const choiceId = (row as { choice_id: string | null }).choice_id;
+    if (choiceId) answerCounts[choiceId] = (answerCounts[choiceId] ?? 0) + 1;
 
     const submission: AnswerSubmission = {
       participantKey: key,
@@ -286,6 +290,7 @@ async function applyQuestionEnd(
     return p.eliminatedAtQuestion === null && !answeredKeys.has(k);
   });
   updatedState = applyTimeouts(updatedState, unansweredKeys);
+  updatedState = { ...updatedState, answerCounts };
 
   // Sync elimination state back to show_participants
   await syncEliminations(showId, updatedState, (parts ?? []) as ParticipantRow[]);

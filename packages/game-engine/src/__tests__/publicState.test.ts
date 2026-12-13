@@ -66,6 +66,16 @@ describe("toPublicState", () => {
     expect(toPublicState(reveal).correctChoiceId).toBe("b");
   });
 
+  it("publishes the vote split only in the reveal phase", () => {
+    const question = {
+      ...advancePhase(base, "question"),
+      answerCounts: { a: 3, b: 5 },
+    };
+    expect(toPublicState(question).choiceCounts).toBeNull();
+    const reveal = advancePhase(question, "reveal");
+    expect(toPublicState(reveal).choiceCounts).toEqual({ a: 3, b: 5 });
+  });
+
   it("counts participants without listing them", () => {
     const pub = toPublicState(base);
     expect(pub.participantCount).toBe(1);
