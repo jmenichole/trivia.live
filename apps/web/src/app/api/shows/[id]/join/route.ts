@@ -1,7 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
-import { createClient as createAdmin } from "@supabase/supabase-js";
 import { randomUUID } from "crypto";
+import { createClient } from "@/lib/supabase/server";
+import {
+  adminClient,
+  findParticipant,
+  PARTICIPANT_COLUMNS,
+  type ParticipantRow,
+} from "@/lib/participants";
+
+// Players who join once the first question has started only spectate.
+const PLAYABLE_PHASES = ["scheduled", "lobby"];
+
+function respond(p: ParticipantRow) {
+  return NextResponse.json({
+    participantId: p.id,
+    guestToken: p.guest_token,
+    spectator: p.spectator,
+  });
+}
 
 export async function POST(
   req: NextRequest,
@@ -9,14 +25,13 @@ export async function POST(
 ) {
   const { id: showId } = await params;
   const supabase = await createClient();
-  const user = supabase
-    ? (await supabase.auth.getUser()).data.user
-    : null;
+  const user = supabase ? (await supabase.auth.getUser()).data.user : null;
 
-  const admin = createAdmin(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  );
+  const body = (await req.json().catch(() => ({}))) as { guestToken?: unknown };
+  const storedGuestToken =
+    !user && typeof body.guestToken === "string" ? body.guestToken : null;
+
+  const admin = adminClient();
 
   const { data: show } = await admin
     .from("shows")
@@ -28,36 +43,43 @@ export async function POST(
     return NextResponse.json({ error: "Show not joinable" }, { status: 400 });
   }
 
-  let guestToken: string | null = null;
-  let playerId: string | null = null;
+  // Join is idempotent: a second tab, a reload or a signed-in player
+  // coming back gets the same entry instead of an error or a new one.
+  const caller = { userId: user?.id ?? null, guestToken: storedGuestToken };
+  const existing = await findParticipant(admin, showId, caller);
+  if (existing) return respond(existing);
 
   if (user) {
-    playerId = user.id;
     await admin.from("players").upsert({
       id: user.id,
       display_name: user.user_metadata?.full_name ?? "Player",
     });
-  } else {
-    guestToken = randomUUID();
   }
+
+  // A guest token is only ever minted here, never taken from the client.
+  const guestToken = user ? null : randomUUID();
+  const spectator = !PLAYABLE_PHASES.includes(show.current_phase);
 
   const { data: participant, error } = await admin
     .from("show_participants")
     .insert({
       show_id: showId,
-      player_id: playerId,
+      player_id: user?.id ?? null,
       guest_token: guestToken,
       extra_life_available: false,
+      spectator,
     })
-    .select("id, guest_token")
+    .select(PARTICIPANT_COLUMNS)
     .single();
 
   if (error) {
-    return NextResponse.json({ error: error.message }, { status: 400 });
+    // Two tabs of a signed-in player racing each other: return the winner.
+    if (error.code === "23505" && user) {
+      const raced = await findParticipant(admin, showId, caller);
+      if (raced) return respond(raced);
+    }
+    return NextResponse.json({ error: "Failed to join show" }, { status: 400 });
   }
 
-  return NextResponse.json({
-    participantId: participant.id,
-    guestToken: participant.guest_token,
-  });
+  return respond(participant as ParticipantRow);
 }

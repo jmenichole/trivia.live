@@ -5,6 +5,9 @@ import {
   applyTimeouts,
   scoreShow,
   participantKey,
+  toPublicState,
+  validateQuestionSet,
+  QUESTION_DURATION_MS,
   type ShowRuntimeState,
   type Question,
   type ParticipantState,
@@ -14,7 +17,6 @@ import { supabaseAdmin } from "./supabaseAdmin";
 
 // Phase timing constants (milliseconds)
 const LOBBY_WINDOW_MS = 5 * 60 * 1000; // open lobby 5 min before scheduled_at
-const QUESTION_DURATION_MS = 10_000;   // players have 10s to answer
 const REVEAL_DURATION_MS = 3_000;      // show correct answer for 3s
 const RESULTS_DURATION_MS = 30_000;    // leaderboard visible for 30s
 
@@ -23,7 +25,6 @@ interface ShowRow {
   scheduled_at: string;
   status: string;
   current_phase: string;
-  current_state: Record<string, unknown>;
   question_set_id: string;
 }
 
@@ -53,7 +54,7 @@ function phaseToStatus(phase: string): string {
 export async function runDueShows(): Promise<void> {
   const { data: shows, error } = await supabaseAdmin
     .from("shows")
-    .select("id, scheduled_at, status, current_phase, current_state, question_set_id")
+    .select("id, scheduled_at, status, current_phase, question_set_id")
     .not("status", "in", "(completed,cancelled)")
     .order("scheduled_at", { ascending: true });
 
@@ -77,17 +78,28 @@ async function processShow(show: ShowRow): Promise<void> {
   const now = new Date();
   const scheduledAt = new Date(show.scheduled_at);
 
-  // Restore or initialise state
-  const raw = show.current_state as Partial<ShowRuntimeState>;
+  // Restore or initialise state. The full state (answers, participants)
+  // lives in the private show_runtime table; shows.current_state only ever
+  // gets the public projection.
+  const { data: runtime, error: runtimeError } = await supabaseAdmin
+    .from("show_runtime")
+    .select("state")
+    .eq("show_id", show.id)
+    .maybeSingle();
+  if (runtimeError) {
+    console.error(`[runner] load runtime ${show.id}:`, runtimeError.message);
+    return;
+  }
+
   let state: ShowRuntimeState;
-  const isNew = !raw.showId;
+  const isNew = !runtime;
 
   if (isNew) {
-    const questions = await loadQuestions(show.question_set_id);
-    if (!questions) return;
-    state = createInitialState(show.id, questions);
+    // Questions are loaded when the lobby opens, so edits made after
+    // scheduling are picked up.
+    state = createInitialState(show.id, []);
   } else {
-    state = raw as ShowRuntimeState;
+    state = runtime.state as ShowRuntimeState;
   }
 
   const elapsed = now.getTime() - new Date(state.phaseStartedAt).getTime();
@@ -98,6 +110,17 @@ async function processShow(show: ShowRow): Promise<void> {
     case "scheduled": {
       const msUntilShow = scheduledAt.getTime() - now.getTime();
       if (msUntilShow <= LOBBY_WINDOW_MS) {
+        const questions = await loadQuestions(show.question_set_id);
+        if (!questions) return; // transient DB error: retry next tick
+        const problem = validateQuestionSet(questions);
+        if (problem) {
+          console.error(
+            `[runner] ALERT ${show.id}: cancelled, question set ${show.question_set_id} ${problem}`,
+          );
+          next = advancePhase(state, "cancelled");
+          break;
+        }
+        state = { ...state, questions };
         state = await refreshParticipants(show.id, state);
         next = advancePhase(state, "lobby");
         console.log(`[runner] ${show.id}: scheduled→lobby`);
@@ -191,7 +214,8 @@ async function refreshParticipants(
     .select(
       "id, player_id, guest_token, eliminated_at_question, extra_life_available, extra_life_used"
     )
-    .eq("show_id", showId);
+    .eq("show_id", showId)
+    .eq("spectator", false);
 
   if (error || !data) {
     console.error("[runner] load participants:", error?.message);
@@ -241,11 +265,15 @@ async function applyQuestionEnd(
 
   let updatedState = state;
   const answeredKeys = new Set<string>();
+  const answerCounts: Record<string, number> = {};
 
   for (const row of answerRows ?? []) {
     const key = keyById[(row as { participant_id: string }).participant_id];
-    if (!key) continue;
+    if (!key || !state.participants[key]) continue;
     answeredKeys.add(key);
+
+    const choiceId = (row as { choice_id: string | null }).choice_id;
+    if (choiceId) answerCounts[choiceId] = (answerCounts[choiceId] ?? 0) + 1;
 
     const submission: AnswerSubmission = {
       participantKey: key,
@@ -262,6 +290,7 @@ async function applyQuestionEnd(
     return p.eliminatedAtQuestion === null && !answeredKeys.has(k);
   });
   updatedState = applyTimeouts(updatedState, unansweredKeys);
+  updatedState = { ...updatedState, answerCounts };
 
   // Sync elimination state back to show_participants
   await syncEliminations(showId, updatedState, (parts ?? []) as ParticipantRow[]);
@@ -308,6 +337,12 @@ async function finalizeScores(showId: string, state: ShowRuntimeState): Promise<
     .eq("show_id", showId);
 
   for (const p of (parts ?? []) as ParticipantRow[]) {
+    // Only players in the game when Q1 started can score. Anyone who joined
+    // later (a spectator, or a join that raced the lobby→question switch)
+    // keeps 0 points instead of collecting the survival bonus.
+    const key = participantKey({ playerId: p.player_id, guestToken: p.guest_token });
+    if (!state.participants[key]) continue;
+
     const { data: answerRows } = await supabaseAdmin
       .from("answers")
       .select("question_index, correct, answered_at")
@@ -354,11 +389,25 @@ async function finalizeScores(showId: string, state: ShowRuntimeState): Promise<
 }
 
 async function persistState(showId: string, state: ShowRuntimeState): Promise<void> {
+  const { error: runtimeError } = await supabaseAdmin
+    .from("show_runtime")
+    .upsert({
+      show_id: showId,
+      state: state as unknown as Record<string, unknown>,
+      updated_at: new Date().toISOString(),
+    });
+
+  if (runtimeError) {
+    // Don't publish a phase we failed to record privately.
+    console.error(`[runner] persist runtime ${showId}:`, runtimeError.message);
+    return;
+  }
+
   const { error } = await supabaseAdmin
     .from("shows")
     .update({
       current_phase: state.phase,
-      current_state: state as unknown as Record<string, unknown>,
+      current_state: toPublicState(state) as unknown as Record<string, unknown>,
       status: phaseToStatus(state.phase),
     })
     .eq("id", showId);

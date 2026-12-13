@@ -1,23 +1,30 @@
 "use client";
 
-import type { ShowRuntimeState } from "@trivia-live/game-engine";
+import type { PublicShowState } from "@trivia-live/game-engine";
 
 interface ResultsViewProps {
-  state: ShowRuntimeState;
+  state: PublicShowState;
   isEliminated: boolean;
+  isSpectator: boolean;
   eliminatedAtQuestion: number | null;
 }
 
 export function ResultsView({
   state,
   isEliminated,
+  isSpectator,
   eliminatedAtQuestion,
 }: ResultsViewProps) {
-  const totalPlayers = Object.keys(state.participants).length;
+  const totalPlayers = state.participantCount;
   const survivors = state.survivorCount;
 
-  const headline = isEliminated ? "Better luck next time!" : "You survived!";
-  const emoji = isEliminated ? "💀" : "🏆";
+  const lost = isEliminated || isSpectator;
+  const headline = isSpectator
+    ? "Thanks for watching!"
+    : isEliminated
+      ? "Better luck next time!"
+      : "You survived!";
+  const emoji = isSpectator ? "👁" : isEliminated ? "💀" : "🏆";
 
   return (
     <div className="live-section results-section">
@@ -29,15 +36,19 @@ export function ResultsView({
         {emoji} {headline}
       </h1>
 
-      {isEliminated ? (
+      {isSpectator ? (
         <p className="subtitle">
-          You were eliminated at question{" "}
-          {eliminatedAtQuestion !== null ? eliminatedAtQuestion + 1 : "?"} of{" "}
-          {state.questions.length}.
+          You joined after the first question, so you watched this one. Join
+          the lobby before the next show starts to play.
+        </p>
+      ) : isEliminated ? (
+        <p className="subtitle">
+          You were eliminated at question {eliminatedAtQuestion ?? "?"} of{" "}
+          {state.totalQuestions}.
         </p>
       ) : (
         <p className="subtitle">
-          You made it through all {state.questions.length} questions!
+          You made it through all {state.totalQuestions} questions!
         </p>
       )}
 
@@ -49,12 +60,12 @@ export function ResultsView({
         </div>
       </div>
 
-      {!isEliminated && survivors > 1 && (
+      {!lost && survivors > 1 && (
         <p className="subtitle results-share">
           You&apos;re one of {survivors} survivors — well played!
         </p>
       )}
-      {!isEliminated && survivors === 1 && (
+      {!lost && survivors === 1 && (
         <p className="subtitle results-share">
           Last one standing — perfect game! 🎉
         </p>

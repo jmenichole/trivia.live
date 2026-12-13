@@ -37,6 +37,8 @@ export interface ShowRuntimeState {
   questions: Question[];
   participants: Record<string, ParticipantState>; // key = participantKey
   survivorCount: number;
+  /** Answers per choice id for the question that just closed. */
+  answerCounts?: Record<string, number>;
 }
 
 export interface AnswerSubmission {
@@ -53,4 +55,32 @@ export interface ScoreBreakdown {
   perfectBonus: number;
   spectatorBonus: number;
   total: number;
+}
+
+/** A question as players see it: no correct answer. */
+export interface PublicQuestion {
+  orderIndex: number;
+  body: string;
+  choices: Choice[];
+  difficulty: 1 | 2 | 3;
+  category: string;
+}
+
+/**
+ * The only show state clients ever receive (shows.current_state).
+ * Holds the current question alone, reveals the correct choice only
+ * in the reveal phase, and carries no participant identities.
+ */
+export interface PublicShowState {
+  showId: string;
+  phase: ShowPhase;
+  questionIndex: number;
+  phaseStartedAt: string;
+  totalQuestions: number;
+  question: PublicQuestion | null;
+  correctChoiceId: string | null;
+  /** Answers per choice id; only in the reveal phase. */
+  choiceCounts: Record<string, number> | null;
+  survivorCount: number;
+  participantCount: number;
 }

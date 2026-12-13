@@ -1,23 +1,26 @@
 "use client";
 
-import type { ShowRuntimeState } from "@trivia-live/game-engine";
+import type { PublicShowState } from "@trivia-live/game-engine";
 
 interface SpectatorViewProps {
-  state: ShowRuntimeState;
+  state: PublicShowState;
+  lateJoin?: boolean;
 }
 
-export function SpectatorView({ state }: SpectatorViewProps) {
-  const question = state.questions[state.questionIndex];
+export function SpectatorView({ state, lateJoin = false }: SpectatorViewProps) {
+  const question = state.question;
 
   if (!question) return null;
 
   return (
     <div className="live-section">
-      <p className="show-label spectator-badge">👁 Spectator Mode</p>
+      <p className="show-label spectator-badge">
+        👁 {lateJoin ? "Watching: joined after Q1" : "Spectator Mode"}
+      </p>
 
       <div className="question-meta">
         <span className="show-label">
-          Question {state.questionIndex + 1} / {state.questions.length}
+          Question {state.questionIndex + 1} / {state.totalQuestions}
         </span>
         <span className="show-label">{question.category}</span>
       </div>

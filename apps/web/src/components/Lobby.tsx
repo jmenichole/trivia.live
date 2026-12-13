@@ -1,9 +1,9 @@
 "use client";
 
-import type { ShowRuntimeState } from "@trivia-live/game-engine";
+import type { PublicShowState } from "@trivia-live/game-engine";
 
 interface LobbyProps {
-  state: ShowRuntimeState;
+  state: PublicShowState;
 }
 
 export function Lobby({ state }: LobbyProps) {
